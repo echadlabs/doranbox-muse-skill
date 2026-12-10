@@ -1,11 +1,15 @@
 {
   "algorithm": "sha256",
   "files": {
-    "ACCEPTANCE.md": "1008d489b6986cbb0092ce71ca29f3774eb178eadf1b52c773a2119fe0053555",
-    "README.md": "ddb5731ec7c6fb7168c92d043b6b993f4996aea04a49cfa3d55074a4f04a9179",
+    "ACCEPTANCE.md": "802168dcabb4ef6ca13a605b7e2cfbce20646a594de461c78f3d514551758a4a",
+    "LICENSE": "11893d4668f157697ffbd60a7c9c7b19cbabe129deba71c37e243d97c7792a09",
+    "README.md": "ffc9911dd70ab23c844a8418733a343daf2922732d219656927c5daaa9aa733d",
+    "SECURITY.md": "b7121f930ef92868ab7e4e3146ed80f6d1e90002c46adf29f28c0467605a9cf0",
     "SKILL.md": "fe851fbfe6cd35a5397a2959bdcf500b0e0fbcd42efe59d840a04d230688b997",
+    "docs/API.md": "4d9f91d47a4a49157ae436da9117f545365c46773eb372d07ba9b9e0324a85ce",
+    "openapi.yaml": "cd63e48057eb1df8c8fdee0ee5691cd71d4022b0a6a80f38dce8d62cdf8ddfc3",
     "scripts/doranbox.py": "abb454c94cf9a7d4d391c5605c6e5e1b7b781d49f2f788c89fea68a08cbc529b",
-    "scripts/gen_manifest.py": "5db0deb1aae909a9bf0c587dd44a6d3811c7aa3157fcd096903a0e079bba3595",
+    "scripts/gen_manifest.py": "821d48308a8ab0f964f8b7c120b31389e72a6881e75c2d8e2523efa7dfff41bb",
     "tests/test_doranbox.py": "152103fdbd1a8599dc39727439ce71af12c58c2bf9d89c09725c81e33c67ab29"
   }
 }

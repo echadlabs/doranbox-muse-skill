@@ -1,0 +1,623 @@
+openapi: 3.0.3
+info:
+  title: DoranBox (PocketLens) External API
+  version: 1.0.0
+  description: |
+    Household-ledger API of DoranBox (도란박스, formerly PocketLens) at https://pocketlens.app.
+    Verified against the server source (pocket-lens main 3a1abca): app/api/external/**, server/external/guard.ts,
+    server/external/rateLimitRules.ts, server/external/apiKeys.ts.
+
+    **Authentication.** `Authorization: Bearer pk_...` (API key from DoranBox Settings > API Keys).
+    Permission levels are ordered read < write < full. Read endpoints need read or higher; write endpoints need write or full.
+
+    **Rate limits.**
+    - Per key: 100 requests per hour. This is a fixed window that starts at the key's first request after the previous
+      window ended (not a sliding window). Requests rejected with 429 are not counted.
+    - Per IP: 5 failed authentication attempts (missing, malformed, unknown, revoked or expired key) within a 15-minute
+      window block that IP for 15 minutes. While blocked, every request from that IP gets **403** (not 429) with
+      `Retry-After`, even with a valid key. A successful authentication clears the IP's failure counter.
+    - `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` (epoch seconds) are sent on every response
+      produced after authentication succeeded, including 400, 404, 409 and 429 (429 also has `Retry-After`).
+      They are not sent on 401, on 403 responses, or on 500.
+
+    **Read / write.** Five operations are read-only (x-access: read). Two create records in the user's ledger
+    (x-access: write); they never move money.
+
+    **Money.** Amounts are integer KRW. Dates in responses are ISO 8601 UTC strings (convert to KST for display).
+  license:
+    name: MIT (draft, unconfirmed)
+    url: https://github.com/echadlabs/doranbox-muse-skill/blob/main/LICENSE
+servers:
+  - url: https://pocketlens.app
+    description: Production (the only host the skill sends the key to)
+security:
+  - bearerAuth: []
+tags:
+  - name: read
+    description: Read-only operations (key permission read, write or full)
+  - name: write
+    description: Operations that create ledger records (key permission write or full)
+paths:
+  /api/external/me:
+    get:
+      operationId: getMe
+      summary: Key owner's basic profile
+      description: Returns id, name and email of the API key owner. The skill removes email before showing anything.
+      tags: [read]
+      x-access: read
+      responses:
+        '200':
+          description: OK
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data:
+                    type: object
+                    required: [id, name, email]
+                    properties:
+                      id: { type: string }
+                      name: { type: string }
+                      email: { type: string, description: Present in the raw API. Do not forward to users or other services. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Key owner no longer exists
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { success: false, error: User not found }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /api/external/categories:
+    get:
+      operationId: listCategories
+      summary: Usable categories (system + the user's custom ones)
+      tags: [read]
+      x-access: read
+      responses:
+        '200':
+          description: OK
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data:
+                    type: object
+                    required: [categories, count]
+                    properties:
+                      categories:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, name, icon, color, type]
+                          properties:
+                            id: { type: string }
+                            name: { type: string }
+                            icon: { type: string, nullable: true }
+                            color: { type: string, nullable: true }
+                            type: { type: string, enum: [SYSTEM, CUSTOM] }
+                      count: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /api/external/spending/summary:
+    get:
+      operationId: getSpendingSummary
+      summary: Monthly spending summary (KST month)
+      description: |
+        Totals are the key owner's own spending. `budget.spent` is the household total (own transactions plus the
+        primary team's), matching the app home screen. Spending amounts are positive numbers.
+      tags: [read]
+      x-access: read
+      parameters:
+        - name: month
+          in: query
+          required: false
+          description: Month as YYYY-MM (01-12). Defaults to the current KST month.
+          schema: { type: string, pattern: '^\d{4}-\d{2}$', example: '2026-12' }
+        - name: teamId
+          in: query
+          required: false
+          description: Extra filter on the key owner's own transactions. Does not affect `budget`. The helper script does not expose it.
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data:
+                    type: object
+                    required: [period, summary, comparison, byCategory, byCard, budget]
+                    properties:
+                      period:
+                        type: object
+                        required: [year, month, start, end, label]
+                        properties:
+                          year: { type: integer }
+                          month: { type: integer }
+                          start: { type: string, example: '2026-12-01T00:00:00+09:00' }
+                          end: { type: string, example: '2026-12-31T23:59:59+09:00' }
+                          label: { type: string, example: 2026년 12월 }
+                      summary:
+                        type: object
+                        required: [totalSpent, transactionCount, dailyAverage]
+                        properties:
+                          totalSpent: { type: integer }
+                          transactionCount: { type: integer }
+                          dailyAverage: { type: integer }
+                      comparison:
+                        type: object
+                        required: [previousMonthTotal, change, changePercent, trend]
+                        properties:
+                          previousMonthTotal: { type: integer }
+                          change: { type: integer }
+                          changePercent: { type: number }
+                          trend: { type: string, enum: [increase, decrease, stable] }
+                      byCategory:
+                        type: array
+                        items:
+                          type: object
+                          required: [categoryId, name, icon, color, amount, count, percent]
+                          properties:
+                            categoryId: { type: string, description: '"uncategorized" when none' }
+                            name: { type: string }
+                            icon: { type: string, nullable: true }
+                            color: { type: string, nullable: true }
+                            amount: { type: integer }
+                            count: { type: integer }
+                            percent: { type: number }
+                      byCard:
+                        type: array
+                        items:
+                          type: object
+                          required: [cardName, amount, count, percent]
+                          properties:
+                            cardName: { type: string }
+                            amount: { type: integer }
+                            count: { type: integer }
+                            percent: { type: number }
+                      budget: { $ref: '#/components/schemas/BudgetSnapshot' }
+        '400':
+          description: Invalid month
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                format: { value: { success: false, error: 'Invalid month format. Expected YYYY-MM.' } }
+                range: { value: { success: false, error: Month must be between 01 and 12. } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /api/external/spending/bills:
+    get:
+      operationId: getCardBills
+      summary: Card bills of a billing month
+      description: dueDate is an ISO UTC string; convert to KST for display.
+      tags: [read]
+      x-access: read
+      parameters:
+        - name: month
+          in: query
+          required: false
+          description: Billing month as YYYY-MM (01-12). Defaults to the current KST month.
+          schema: { type: string, pattern: '^\d{4}-\d{2}$', example: '2026-12' }
+      responses:
+        '200':
+          description: OK
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data:
+                    type: object
+                    required: [month, bills, totals]
+                    properties:
+                      month: { type: string, example: '2026-12' }
+                      bills:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, cardName, cardCompany, billingMonth, totalAmount, dueDate, status, transactionCount]
+                          properties:
+                            id: { type: string }
+                            cardName: { type: string }
+                            cardCompany: { type: string, nullable: true }
+                            billingMonth: { type: string }
+                            totalAmount: { type: integer }
+                            dueDate: { type: string, format: date-time, nullable: true }
+                            status: { type: string, enum: [pending, paid] }
+                            transactionCount: { type: integer }
+                      totals:
+                        type: object
+                        required: [pending, paid, total, billCount]
+                        properties:
+                          pending: { type: integer }
+                          paid: { type: integer }
+                          total: { type: integer }
+                          billCount: { type: integer }
+        '400':
+          description: Invalid month
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                format: { value: { success: false, error: 'Invalid month format. Expected YYYY-MM.' } }
+                range: { value: { success: false, error: Month must be between 01 and 12. } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /api/external/debts:
+    get:
+      operationId: listDebts
+      summary: Remaining debts and totals
+      description: |
+        The key owner's debts plus the primary team's debts, excluding finished (status done) ones.
+        Debt names may contain other people's names. Remaining amounts count every repayment on the debt,
+        including those recorded by family members.
+      tags: [read]
+      x-access: read
+      responses:
+        '200':
+          description: OK
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  data:
+                    type: object
+                    required: [debts, totals]
+                    properties:
+                      debts:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, name, kind, purpose, together, isMine, totalAmount, monthlyAmount, interestRate, nextDueDate, targetDoneBy, paid, remaining, paidPct]
+                          properties:
+                            id: { type: string }
+                            name: { type: string }
+                            kind: { type: string, description: 'bank, cardLoan, cashAdvance, revolving, card, family or other (free text in the database)' }
+                            purpose: { type: string, nullable: true }
+                            together: { type: boolean }
+                            isMine: { type: boolean, description: false for a team debt owned by another member }
+                            totalAmount: { type: integer }
+                            monthlyAmount: { type: integer, nullable: true }
+                            interestRate: { type: string, nullable: true, example: 연 3.4% }
+                            nextDueDate: { type: string, format: date-time, nullable: true }
+                            targetDoneBy: { type: string, format: date-time, nullable: true }
+                            paid: { type: integer }
+                            remaining: { type: integer }
+                            paidPct: { type: integer, minimum: 0, maximum: 100 }
+                      totals:
+                        type: object
+                        required: [originalTotal, remainingTotal, paidTotal, paidPct, monthlyTotal]
+                        properties:
+                          originalTotal: { type: integer }
+                          remainingTotal: { type: integer }
+                          paidTotal: { type: integer }
+                          paidPct: { type: integer }
+                          monthlyTotal: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /api/external/transactions:
+    post:
+      operationId: createTransactions
+      summary: Record one or more expenses (write)
+      description: |
+        Writes ledger records only; no money moves. The category is chosen from `categoryHint` (case-insensitive name
+        match), then rule-based classification, then AI classification when available. A transaction whose
+        `externalId` already exists for the same user is not saved again and is returned in `skipped`.
+        Returns 201 when at least one record was created, otherwise 200.
+        The Muse connector should send one transaction per call.
+      tags: [write]
+      x-access: write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateTransactionsRequest' }
+            example:
+              transactions:
+                - merchant: 김밥천국
+                  amount: 7000
+                  date: '2026-12-10T12:30:00+09:00'
+                  cardName: 신한카드
+                  categoryHint: 식비
+                  source: muse
+                  externalId: 3f2a9c0d1e7b4a58-1
+      responses:
+        '201':
+          description: At least one transaction was created
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateTransactionsResponse' }
+        '200':
+          description: Nothing new was saved (all were duplicates by externalId)
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreateTransactionsResponse' }
+        '400':
+          description: Body is not a JSON object, or validation failed
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - { $ref: '#/components/schemas/Error' }
+                  - { $ref: '#/components/schemas/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenWrite' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/ServerError' }
+  /api/external/debts/payments:
+    post:
+      operationId: recordDebtPayment
+      summary: Record one debt repayment (write)
+      description: |
+        Records a repayment entry on a debt the key owner owns or that belongs to a team the owner is in.
+        It is a ledger entry, not a money transfer. Unknown debts and other people's debts both return 404.
+        A finished (done) debt returns 409. Retrying with the same `externalId` and the same debtId and amount returns
+        the stored payment with 200 and `duplicate: true`; the same `externalId` with a different debtId or amount returns 409.
+        A new payment returns 201. A zero balance does not mark the debt as done.
+      tags: [write]
+      x-access: write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DebtPaymentRequest' }
+            example:
+              debtId: debt_abc
+              amount: 300000
+              paidAt: '2026-12-10T09:00:00+09:00'
+              memo: 12월 상환
+              externalId: 7c1d0b5e9a3f2e41
+      responses:
+        '201':
+          description: Payment recorded
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DebtPaymentResponse' }
+        '200':
+          description: Same externalId, debt and amount seen before (duplicate true)
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DebtPaymentResponse' }
+        '400':
+          description: Body is not a JSON object, or validation failed
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - { $ref: '#/components/schemas/Error' }
+                  - { $ref: '#/components/schemas/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenWrite' }
+        '404':
+          description: Debt not found (or not the key owner's / team's)
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { success: false, error: Debt not found }
+        '409':
+          description: Debt already paid off, or externalId reused for a different payment
+          headers: { X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }, X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }, X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                done: { value: { success: false, error: Debt already paid off } }
+                conflict: { value: { success: false, error: externalId already used for a different payment (debtId or amount differs) } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/ServerError' }
+components:
+  headers:
+    RateLimitLimit: { schema: { type: integer, example: 100 }, description: Requests allowed per window }
+    RateLimitRemaining: { schema: { type: integer }, description: Requests left in the current window }
+    RateLimitReset: { schema: { type: integer }, description: Window end as epoch seconds }
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: pk_ followed by 64 hex chars
+      description: API key from DoranBox Settings > API Keys. Keys have permission read or write (the guard also accepts full). Send as the header Authorization with the value Bearer pk_...
+  responses:
+    Unauthorized:
+      description: Missing, malformed, unknown, revoked or expired API key. Counts as one failed attempt for the caller's IP.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { success: false, error: Invalid or missing API key }
+    Forbidden:
+      description: |
+        Either (a) the key lacks the required permission (error "Insufficient permissions. Required: read, granted: ...")
+        or (b) the caller's IP is blocked after 5 failed authentications (error "Too many failed attempts. Please try again later.",
+        with a Retry-After header in seconds). IP blocking is returned as 403, not 429.
+      headers:
+        Retry-After: { schema: { type: integer }, description: Seconds until the IP block ends (only for the IP block case) }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            permission: { value: { success: false, error: 'Insufficient permissions. Required: read, granted: ...' } }
+            ipBlocked: { value: { success: false, error: Too many failed attempts. Please try again later. } }
+    ForbiddenWrite:
+      description: |
+        Either the key is read-only (error "Insufficient permissions. Requires write or full access.") or the caller's IP is blocked
+        after 5 failed authentications ("Too many failed attempts. Please try again later." with Retry-After).
+      headers:
+        Retry-After: { schema: { type: integer }, description: Seconds until the IP block ends (only for the IP block case) }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            permission: { value: { success: false, error: Insufficient permissions. Requires write or full access. } }
+            ipBlocked: { value: { success: false, error: Too many failed attempts. Please try again later. } }
+    RateLimited:
+      description: More than 100 requests in the key's current one-hour window
+      headers:
+        X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+        X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+        X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' }
+        Retry-After: { schema: { type: integer }, description: Seconds until the window resets (at least 1) }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { success: false, error: Rate limit exceeded. Please try again later. }
+    ServerError:
+      description: |
+        Unexpected server error. No rate-limit headers. The error text is the server exception's message when one exists,
+        otherwise "Internal server error"; do not show it to users verbatim.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, enum: [false] }
+        error: { type: string }
+    ValidationError:
+      type: object
+      required: [success, error, details]
+      properties:
+        success: { type: boolean, enum: [false] }
+        error: { type: string, enum: [Validation failed] }
+        details:
+          type: object
+          description: valibot flattened issues keyed by field path (arrays of messages)
+          additionalProperties: { type: array, items: { type: string } }
+    BudgetSnapshot:
+      type: object
+      required: [monthly, scope, spent, remaining, usedPct]
+      properties:
+        monthly: { type: integer, nullable: true, description: Monthly budget in KRW; null when not set }
+        scope: { type: string, enum: [team, solo] }
+        spent: { type: integer, description: Household spending this month (positive) }
+        remaining: { type: integer, nullable: true }
+        usedPct: { type: number }
+    CreateTransactionsRequest:
+      type: object
+      required: [transactions]
+      properties:
+        transactions:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            required: [merchant, amount, date]
+            properties:
+              merchant: { type: string, minLength: 1, maxLength: 200 }
+              amount: { type: integer, description: 'KRW. Spending is sent as a positive number.' }
+              date: { type: string, description: 'ISO 8601 timestamp with seconds and a timezone (Z or offset)', example: '2026-12-10T12:30:00+09:00' }
+              cardName: { type: string, maxLength: 100 }
+              categoryHint: { type: string, maxLength: 100 }
+              description: { type: string, maxLength: 500 }
+              source: { type: string, maxLength: 50, default: openclaw, description: 'Server default is "openclaw"; the Muse skill sends "muse".' }
+              externalId: { type: string, minLength: 1, maxLength: 200, description: Idempotency key per user (whitespace trimmed) }
+    CreateTransactionsResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, enum: [true] }
+        data:
+          type: object
+          required: [created, count, skipped]
+          properties:
+            created:
+              type: array
+              items:
+                type: object
+                required: [id, merchant, amount, date, categoryId, categoryName, isVerified]
+                properties:
+                  id: { type: string }
+                  externalId: { type: string }
+                  merchant: { type: string }
+                  amount: { type: integer, description: Echo of the request value }
+                  date: { type: string, description: Echo of the request value }
+                  categoryId: { type: string, nullable: true }
+                  categoryName: { type: string, nullable: true }
+                  isVerified: { type: boolean, enum: [false] }
+            count: { type: integer }
+            skipped:
+              type: array
+              items:
+                type: object
+                required: [externalId, id]
+                properties:
+                  externalId: { type: string }
+                  id: { type: string, description: Id of the already-stored transaction }
+    DebtPaymentRequest:
+      type: object
+      required: [debtId, amount]
+      properties:
+        debtId: { type: string, minLength: 1, maxLength: 100, description: 'Take it from GET /api/external/debts; never guess' }
+        amount: { type: integer, minimum: 1, maximum: 9007199254740991, description: KRW }
+        paidAt: { type: string, description: ISO 8601 timestamp with timezone. Defaults to the server time. }
+        memo: { type: string, maxLength: 200 }
+        externalId: { type: string, minLength: 1, maxLength: 200, description: Idempotency key per user (whitespace trimmed) }
+    DebtPaymentResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, enum: [true] }
+        data:
+          type: object
+          required: [payment, duplicate, debt]
+          properties:
+            payment:
+              type: object
+              required: [id, debtId, amount, paidAt, memo, externalId]
+              properties:
+                id: { type: string }
+                debtId: { type: string }
+                amount: { type: integer }
+                paidAt: { type: string, format: date-time, nullable: true }
+                memo: { type: string, nullable: true }
+                externalId: { type: string, nullable: true }
+            duplicate: { type: boolean }
+            debt:
+              type: object
+              required: [id, remaining, paidPct]
+              properties:
+                id: { type: string }
+                remaining: { type: integer }
+                paidPct: { type: integer }

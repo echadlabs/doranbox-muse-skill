@@ -2,9 +2,21 @@
 
 Muse에서 도란박스(구 PocketLens) 가계부를 조회하고, 승인 뒤에만 지출·빚 상환을 기록하는 스킬입니다.
 
-> English summary: a Muse skill (`SKILL.md` + `scripts/doranbox.py`, Python 3.8+, stdlib only) that reads
-> spending/bills/debts from DoranBox and writes expenses/debt payments only after a preview and explicit
-> user approval (`--yes`). The API key comes from env `DORANBOX_API_KEY` and is never printed.
+## English description
+
+DoranBox is a privacy-first Korean household ledger app that works from card-statement screenshots, with no bank
+linking or SMS access. With this connector, Muse can answer questions such as "how much did I spend this month?",
+"when are my card bills due?" and "how much debt do I have left?" from your own account data. The two write tools
+only record entries in your ledger and never move money, and each write is shown to you for approval first.
+A read-only API key is recommended to start; you can revoke any key in the app at any time.
+
+Short version: Ask Muse about your DoranBox household ledger: this month's spending, card bills and remaining debts.
+Expenses and debt-payment records are saved only after you review and approve them.
+
+Technical summary: a Muse skill (`SKILL.md` + `scripts/doranbox.py`, Python 3.8+, stdlib only) that calls the DoranBox
+REST API (`/api/external/*`, API-key auth) and writes only after a preview and explicit user approval (`--yes`).
+The API key comes from env `DORANBOX_API_KEY` and is never printed. The API itself is described in
+[`openapi.yaml`](openapi.yaml) and [`docs/API.md`](docs/API.md).
 
 ## 구성
 
@@ -14,8 +26,12 @@ Muse에서 도란박스(구 PocketLens) 가계부를 조회하고, 승인 뒤에
 | `scripts/doranbox.py` | API 호출 스크립트. 서브커맨드 7개 |
 | `scripts/gen_manifest.py` | `manifest.json` 생성·검증 |
 | `manifest.json` | 파일별 SHA-256 (자기 자신 제외) |
+| `openapi.yaml` | /api/external/* 7개 동작의 OpenAPI 3 명세 |
+| `docs/API.md` | API 문서: 도구별 읽기/쓰기, 오류 코드, 속도 제한 |
 | `tests/` | unittest (로컬 가짜 서버만 사용) |
 | `ACCEPTANCE.md` | Muse에서 직접 해 볼 수용 테스트 5개 |
+| `LICENSE` | 라이선스(MIT 초안, 운영자 확인 전) |
+| `SECURITY.md` | 취약점 제보 방법(연락처는 자리표시) |
 
 ## 요구사항
 
@@ -26,11 +42,13 @@ Muse에서 도란박스(구 PocketLens) 가계부를 조회하고, 승인 뒤에
 
 1. **키 발급** — 도란박스 앱 설정 > API 키에서 키를 만듭니다. 처음에는 **read 권한** 키를 권장합니다.
    지출·상환 기록까지 쓰려면 **write 키를 따로** 발급합니다.
-2. **Muse에 저장소 URL 전달** — Muse는 GitHub 저장소 URL로 스킬을 받습니다.
-   스킬 저장소: https://github.com/echadlabs/doranbox-muse-skill (제품 소스 없이 이 스킬만 담은 공개 저장소)
+2. **Muse에 스킬 전달** — 이 저장소(https://github.com/echadlabs/doranbox-muse-skill, 제품 소스 없이 이 스킬만 담은
+   공개 저장소)의 URL이나 파일을 Muse에 전달합니다.
+   > 주의: "Muse가 GitHub 저장소 URL로 스킬을 받는다"는 것은 **비공식 커뮤니티 방식이며 동작을 검증하지 못했습니다.**
+   > Meta의 공식 안내에서 확인된 설치 경로가 아닙니다. 되지 않으면 SKILL.md와 scripts/ 파일을 직접 전달하세요.
 3. **감사 요청** — Muse에 "설치 전에 감사해 줘"라고 요청해 스크립트가 무엇을 하는지 확인받습니다.
-4. **설치** — 감사 결과를 보고 설치를 승인합니다. 키는 Muse의 **보안 자격 증명 프롬프트**에만 입력합니다.
-   채팅창에 키를 붙여넣지 마세요.
+4. **설치** — 감사 결과를 보고 설치를 승인합니다. 키는 Muse의 **보안 자격 증명 프롬프트**에만 입력합니다(이 방식이
+   스킬에서 실제로 되는지는 아직 미검증). 채팅창에 키를 붙여넣지 마세요.
 5. **연결 확인** — "도란박스 연결 확인해 줘" → 내부적으로 `python3 scripts/doranbox.py verify`가 실행되고
    이름만 표시되면 정상입니다.
 
@@ -40,7 +58,7 @@ Muse에서 도란박스(구 PocketLens) 가계부를 조회하고, 승인 뒤에
 |---|---|---|
 | `DORANBOX_API_KEY` | 예 | API 키. 없으면 `POCKET_LENS_API_KEY`를 씁니다. 둘 다 없으면 요청 없이 종료(코드 2) |
 | `POCKET_LENS_API_KEY` | – | 예전 이름(호환용). `DORANBOX_API_KEY`가 우선 |
-| `DORANBOX_API_URL` | 아니오 | 기본 `https://pocketlens.app`. https만 허용(http는 localhost/127.0.0.1/::1만) |
+| `DORANBOX_API_URL` | 아니오 | 기본 `https://pocketlens.app`. **허용 목록에는 `https://pocketlens.app` 하나뿐**이며, 그 밖의 주소(다른 호스트, http, localhost, 경로·포트 포함)는 요청 전에 거부합니다. 사용자가 명시적으로 요청하지 않는 한 바꾸지 않습니다 |
 
 ## 명령
 
@@ -61,7 +79,7 @@ python3 scripts/doranbox.py record-debt-payment '{"debtId":"<debts에서 받은 
 
 ## 무결성 검증
 
-스킬 폴더(`muse-skill/`)에서:
+저장소 루트(스킬 폴더)에서:
 
 ```bash
 python3 scripts/gen_manifest.py --check                       # 모든 파일이 manifest와 같으면 "OK N files"
@@ -75,10 +93,11 @@ python3 scripts/gen_manifest.py --sha256sum | shasum -a 256 -c -   # shasum으�
 저장소 루트에서:
 
 ```bash
-python3 -m unittest discover muse-skill/tests -v
+python3 -m unittest discover tests -v
 ```
 
 테스트는 127.0.0.1 임의 포트의 가짜 HTTP 서버만 쓰고, 가짜 키(`pk_test_FAKE_...`)만 씁니다. 실서버에 접속하지 않습니다.
+(스크립트 본체는 `https://pocketlens.app`만 허용하므로, 테스트 실행기가 파이썬에서 가짜 서버 주소를 허용 목록에 더합니다.)
 
 ## 제거
 
@@ -89,5 +108,10 @@ python3 -m unittest discover muse-skill/tests -v
 
 - 키는 Muse 보안 자격 증명 프롬프트에만 입력합니다. 채팅·이슈·커밋에 붙이지 않습니다. 노출됐다면 즉시 폐기·재발급합니다.
 - 스크립트는 키를 어떤 출력에도 쓰지 않고, 응답의 `email` 필드를 모두 지운 뒤 출력합니다.
-- http(비-localhost)·리다이렉트를 거부해 키가 평문이나 다른 호스트로 나가지 않게 합니다.
-- 실데이터·실제 키로 하는 시험(`ACCEPTANCE.md`)은 정우님만 합니다.
+- 키는 `https://pocketlens.app`로만 보냅니다(허용 목록). http·다른 호스트·리다이렉트는 거부합니다.
+- 실데이터·실제 키로 하는 시험(`ACCEPTANCE.md`)은 운영자만 합니다.
+- 취약점 제보는 `SECURITY.md`를 보세요.
+
+## 라이선스
+
+`LICENSE`는 MIT **초안**입니다. 운영자(에하드랩스)가 확정하기 전까지는 확정된 라이선스로 보지 마세요.

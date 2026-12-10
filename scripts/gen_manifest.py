@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""muse-skill/manifest.json(파일별 SHA-256) 생성·검증. 표준 라이브러리만.
+"""manifest.json(파일별 SHA-256) 생성·검증. 표준 라이브러리만.
 
   python3 scripts/gen_manifest.py            # manifest.json 다시 쓰기
   python3 scripts/gen_manifest.py --check    # 실제 파일과 비교 (불일치 시 종료코드 1)
