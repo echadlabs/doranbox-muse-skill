@@ -1,0 +1,11 @@
+{
+  "algorithm": "sha256",
+  "files": {
+    "ACCEPTANCE.md": "1008d489b6986cbb0092ce71ca29f3774eb178eadf1b52c773a2119fe0053555",
+    "README.md": "ddb5731ec7c6fb7168c92d043b6b993f4996aea04a49cfa3d55074a4f04a9179",
+    "SKILL.md": "95da2d9b71bc06b01c86b52c5f40e1349314331feb5b3417c49f0a8d69ba9fbd",
+    "scripts/doranbox.py": "197c313f38d69e495f36e97d4d92e8f17574b2f9311053ef35c290d9c66df885",
+    "scripts/gen_manifest.py": "5db0deb1aae909a9bf0c587dd44a6d3811c7aa3157fcd096903a0e079bba3595",
+    "tests/test_doranbox.py": "4b78f03c1195228641e0e19003b821bb308b8ee7dd456073a9b8d74fc8469240"
+  }
+}
