@@ -30,7 +30,7 @@ The API key comes from env `DORANBOX_API_KEY` and is never printed. The API itse
 | `docs/API.md` | API 문서: 도구별 읽기/쓰기, 오류 코드, 속도 제한 |
 | `tests/` | unittest (로컬 가짜 서버만 사용) |
 | `ACCEPTANCE.md` | Muse에서 직접 해 볼 수용 테스트 5개 |
-| `LICENSE` | 라이선스(MIT 초안, 운영자 확인 전) |
+| `LICENSE` | MIT 라이선스 |
 | `SECURITY.md` | 취약점 제보 방법(연락처는 자리표시) |
 
 ## 요구사항
@@ -114,4 +114,4 @@ python3 -m unittest discover tests -v
 
 ## 라이선스
 
-`LICENSE`는 MIT **초안**입니다. 운영자(에하드랩스)가 확정하기 전까지는 확정된 라이선스로 보지 마세요.
+MIT License. Copyright (c) 2026 Echad Labs (에하드랩스 주식회사). 자세한 내용은 [`LICENSE`](LICENSE)를 보세요.
