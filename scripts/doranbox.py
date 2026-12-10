@@ -12,7 +12,9 @@ Usage:
 
 Env:
   DORANBOX_API_KEY (or POCKET_LENS_API_KEY)  required
-  DORANBOX_API_URL                           optional, default https://pocketlens.app
+  DORANBOX_API_URL                           optional, default https://pocketlens.app.
+                                             Allowlist: only https://pocketlens.app is accepted; anything else
+                                             is refused before any request (the API key is never sent elsewhere).
 
 Exit codes: 0 success (or write preview), 1 server/network error, 2 usage/input error.
 """
@@ -33,7 +35,11 @@ DEFAULT_URL = "https://pocketlens.app"
 TIMEOUT_SEC = 20
 SOURCE = "muse"
 MAX_SAFE_INT = 2**53 - 1
-LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+# 허용 목록: API 키를 보낼 수 있는 origin(scheme://host[:port]). 이 목록 밖의 DORANBOX_API_URL은 요청 전에 거부한다.
+# 프롬프트 주입 등으로 환경 변수가 바뀌어도 키가 다른 호스트로 나가지 않게 하는 장치다. 사용자가 명시적으로
+# 요청하지 않는 한 바꾸지 않는다(SKILL.md). 테스트는 이 집합을 파이썬에서 직접 확장한다(환경 변수·플래그 우회 없음).
+ALLOWED_ORIGINS = frozenset({"https://pocketlens.app"})
+DEFAULT_PORTS = {"https": 443, "http": 80}
 MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 # 서버(valibot isoTimestamp)와 같은 형태: 초 필수, 타임존(Z 또는 ±hh[:mm]) 필수
 ISO_TS_RE = re.compile(
@@ -94,19 +100,31 @@ def load_key() -> str:
 
 
 def load_base_url() -> str:
-    raw = (os.environ.get("DORANBOX_API_URL") or DEFAULT_URL).strip().rstrip("/")
-    parts = urllib.parse.urlsplit(raw)
-    scheme = parts.scheme.lower()
-    host = (parts.hostname or "").lower()
+    raw = (os.environ.get("DORANBOX_API_URL") or DEFAULT_URL).strip()
+    try:
+        parts = urllib.parse.urlsplit(raw)
+        scheme = parts.scheme.lower()
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        raise UsageError("DORANBOX_API_URL is not a valid URL")
     if not host:
         raise UsageError("DORANBOX_API_URL is not a valid URL")
-    if scheme == "https":
-        return raw
-    if scheme == "http" and host in LOCAL_HOSTS:
-        return raw
-    if scheme == "http":
-        raise UsageError("Refusing plain http to a non-localhost host (the API key would be sent unencrypted). Use https.")
-    raise UsageError("Unsupported URL scheme in DORANBOX_API_URL (only https, or http for localhost)")
+    # origin만 허용한다: 사용자정보(user:pass@)·경로·쿼리·프래그먼트가 붙은 주소는 거부
+    if parts.username is not None or parts.password is not None or parts.query or parts.fragment \
+            or parts.path not in ("", "/"):
+        raise UsageError("DORANBOX_API_URL must be a bare origin such as https://pocketlens.app (no credentials, path or query)")
+    origin = "%s://%s" % (scheme, host if ":" not in host else "[%s]" % host)
+    if port is not None and port != DEFAULT_PORTS.get(scheme):
+        origin += ":%d" % port
+    if origin not in ALLOWED_ORIGINS:
+        raise UsageError(
+            "DORANBOX_API_URL is not on the allowlist (only %s). The API key is never sent to other hosts. "
+            "Do not change it unless the user explicitly asks. / "
+            "허용 목록에 없는 주소입니다(허용: %s). 키는 다른 호스트로 보내지 않습니다."
+            % (", ".join(sorted(ALLOWED_ORIGINS)), ", ".join(sorted(ALLOWED_ORIGINS)))
+        )
+    return origin
 
 
 # ---------------------------------------------------------------- http

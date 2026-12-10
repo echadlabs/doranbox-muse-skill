@@ -11,6 +11,15 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(HERE)
 SCRIPT = os.path.join(SKILL, "scripts", "doranbox.py")
+sys.path.insert(0, os.path.join(SKILL, "scripts"))
+import doranbox  # noqa: E402  (load_base_url 단위 테스트용)
+
+# 테스트 전용 실행기: 스크립트 본체는 pocketlens.app만 허용하므로, 가짜 서버 origin을 파이썬에서 직접 허용 목록에
+# 더해 main()을 부른다(환경 변수·플래그 우회 경로는 스크립트에 없다). 허용 목록 자체는 real=True 경로로 시험한다.
+HARNESS = (
+    "import sys; sys.path.insert(0, %r); import doranbox; "
+    "doranbox.ALLOWED_ORIGINS = doranbox.ALLOWED_ORIGINS | {sys.argv.pop(1)}; sys.exit(doranbox.main())"
+) % os.path.join(SKILL, "scripts")
 FAKE_KEY = "pk_test_FAKE_not_a_real_key"
 FAKE_EMAIL = "someone@example.invalid"
 
@@ -74,9 +83,11 @@ class DoranboxTest(unittest.TestCase):
     def tearDown(self):
         self.srv.close()
 
-    def run_cli(self, *args, env=None):
+    def run_cli(self, *args, env=None, real=False):
+        """real=True: 실제 스크립트 그대로(허용 목록 적용). 기본: 가짜 서버 origin만 추가 허용하는 실행기."""
         env = env if env is not None else clean_env(DORANBOX_API_URL=self.srv.url, DORANBOX_API_KEY=FAKE_KEY)
-        p = subprocess.run([sys.executable, SCRIPT] + list(args), env=env, capture_output=True, text=True, timeout=30)
+        cmd = [sys.executable, SCRIPT] if real else [sys.executable, "-c", HARNESS, self.srv.url]
+        p = subprocess.run(cmd + list(args), env=env, capture_output=True, text=True, timeout=30)
         for stream in (p.stdout, p.stderr):  # 8. 어떤 경우에도 키 문자열이 출력되지 않는다
             self.assertNotIn(FAKE_KEY, stream)
             self.assertNotIn("FAKE_not_a_real", stream)
@@ -204,9 +215,9 @@ class DoranboxTest(unittest.TestCase):
 
     # 7. 이메일이 어디에도 출력되지 않는다
     def test_email_stripped(self):
-        self.srv.reply = (200, {}, {"success": True, "data": {"id": "u1", "name": "정우", "email": FAKE_EMAIL}})
+        self.srv.reply = (200, {}, {"success": True, "data": {"id": "u1", "name": "홍길동", "email": FAKE_EMAIL}})
         p = self.run_cli("verify")
-        self.assertEqual(json.loads(p.stdout), {"success": True, "data": {"name": "정우"}})
+        self.assertEqual(json.loads(p.stdout), {"success": True, "data": {"name": "홍길동"}})
         self.srv.reply = (200, {}, {"success": True, "data": {"debts": [{"owner": {"Email": FAKE_EMAIL}}]}})
         p = self.run_cli("debts")
         self.srv.reply = (400, {}, {"success": False, "error": "x", "details": {"email": FAKE_EMAIL}})
@@ -214,15 +225,53 @@ class DoranboxTest(unittest.TestCase):
         for s in (p.stdout, p.stderr, p2.stdout, p2.stderr):
             self.assertNotIn(FAKE_EMAIL, s)
 
-    # 9. localhost가 아닌 http, 그 외 스킴은 요청 전에 거부
+    # 9. 허용 목록(https://pocketlens.app) 밖의 주소는 요청 전에 거부 — 실제 스크립트로 시험
     def test_insecure_url_rejected(self):
         for url in ("http://example.invalid", "http://10.0.0.1:8080", "ftp://127.0.0.1", "file:///etc/passwd"):
-            p = self.run_cli("verify", env=clean_env(DORANBOX_API_URL=url, DORANBOX_API_KEY=FAKE_KEY))
+            p = self.run_cli("verify", real=True, env=clean_env(DORANBOX_API_URL=url, DORANBOX_API_KEY=FAKE_KEY))
             self.assertEqual(p.returncode, 2, url)  # 네트워크 오류(1)가 아니라 사전 거부(2)
             self.assertNotIn("Network error", p.stderr)
-        p = self.run_cli("create-transaction", json.dumps(TX), "--yes",
+        p = self.run_cli("create-transaction", json.dumps(TX), "--yes", real=True,
                          env=clean_env(DORANBOX_API_URL="http://example.invalid", DORANBOX_API_KEY=FAKE_KEY))
         self.assertEqual(p.returncode, 2)
+
+    # 9-b. 로컬 서버도 허용 목록에 없으면 거부: 가짜 서버가 받은 요청이 0건이어야 한다(키가 새지 않는다)
+    def test_allowlist_blocks_localhost_and_other_https_hosts(self):
+        for url in (self.srv.url, "https://evil.example", "https://pocketlens.app.evil.example",
+                    "https://sub.pocketlens.app", "https://pocketlens.app:8443"):
+            p = self.run_cli("verify", real=True, env=clean_env(DORANBOX_API_URL=url, DORANBOX_API_KEY=FAKE_KEY))
+            self.assertEqual(p.returncode, 2, url)
+            self.assertIn("allowlist", p.stderr, url)
+        self.assertEqual(self.srv.requests, [])
+
+    # 9-c. 허용 목록 문자열 판정(네트워크 없음): pocketlens.app https만 통과
+    def test_load_base_url_allowlist(self):
+        self.assertEqual(doranbox.ALLOWED_ORIGINS, frozenset({"https://pocketlens.app"}))
+        saved = os.environ.get("DORANBOX_API_URL")
+        try:
+            ok = ["https://pocketlens.app", "https://pocketlens.app/", "HTTPS://PocketLens.App", "https://pocketlens.app:443"]
+            for url in ok:
+                os.environ["DORANBOX_API_URL"] = url
+                self.assertEqual(doranbox.load_base_url(), "https://pocketlens.app", url)
+            bad = ["http://pocketlens.app", "https://pocketlens.app.", "https://pocketlens.app@evil.example",
+                   "https://evil.example@pocketlens.app", "https://pocketlens.app/evil", "https://pocketlens.app?x=1",
+                   "https://pocketlens.app#x", "https://pocketlens.app:8443", "https://pocketlens.app:99999",
+                   "https://www.pocketlens.app", "https://pocketlens.app.evil.example", "https://evil.example",
+                   "http://127.0.0.1:8080", "http://localhost", "https://[::1]", "ftp://pocketlens.app", "pocketlens.app", ""]
+            for url in bad:
+                os.environ["DORANBOX_API_URL"] = url
+                if url == "":  # 빈 값은 기본값(pocketlens.app)으로 취급
+                    self.assertEqual(doranbox.load_base_url(), "https://pocketlens.app")
+                    continue
+                with self.assertRaises(doranbox.UsageError, msg=url):
+                    doranbox.load_base_url()
+            del os.environ["DORANBOX_API_URL"]
+            self.assertEqual(doranbox.load_base_url(), "https://pocketlens.app")  # 기본값
+        finally:
+            if saved is None:
+                os.environ.pop("DORANBOX_API_URL", None)
+            else:
+                os.environ["DORANBOX_API_URL"] = saved
 
     # 10. 키 env 우선순위
     def test_key_precedence(self):
